@@ -92,9 +92,9 @@ After approval, the workflow:
 | Deliverable | Where |
 |---|---|
 | Demo / prototype | [add link] |
-| Weekly product pulse | `outputs/weekly_pulse.md` (or the Doc) |
-| Notes/Doc snippet showing the appended entry | `outputs/doc_entry.md` and screenshot |
-| Email draft screenshot / text | `outputs/email_draft.png` and text |
+| Weekly product pulse | `weekly_pulse.md` (or the Doc) |
+| Notes/Doc snippet showing the appended entry | `doc_entry.md` and screenshot |
+| Email draft screenshot / text | `email_draft.png` and text |
 | Reviews CSV sample | `groww_reviews_sample.csv` (50 rows). Full data: `groww_reviews.csv` |
 | Source list (4–6 URLs) | below |
 | Workflow export | `workflow.json` (credentials removed) |
