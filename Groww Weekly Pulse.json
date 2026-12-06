@@ -1,0 +1,530 @@
+{
+  "name": "Groww Weekly Pulse",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "bf685e12-daca-449e-b4f9-a844f1b8eece",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/ithaha10/groww-weekly-pulse/refs/heads/main/groww_reviews.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "26b0b787-323c-4311-847a-aeb402913196",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "2382c23e-755a-4834-a815-0bb79e2f86ea",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "const LOW = 100, HIGH = 30, FEE = 200;\n\nconst rows = $input.all().map((it, i) => {\n  const full = String(it.json.review_text || '');\n  return {\n    id: i,\n    rating: Number(it.json.rating),\n    full,\n    text: full.split(/\\s+/).slice(0, 40).join(' ')\n  };\n});\n\nconst feeRe = /charge|fee|brokerage|brokrage|brockarage|\\bdp\\b|hidden|deducted|gst|ddpi|contract note|tax/i;\n\nfunction sample(arr, n) {\n  const a = arr.slice();\n  for (let i = a.length - 1; i > 0; i--) {\n    const j = Math.floor(Math.random() * (i + 1));\n    [a[i], a[j]] = [a[j], a[i]];\n  }\n  return a.slice(0, n);\n}\n\nconst fmt = r => `${r.id} | ${r.rating} | ${r.text}`;\nconst byId = (x, y) => x.id - y.id;\nconst feeAll = rows.filter(r => feeRe.test(r.full));\nconst low = rows.filter(r => r.rating <= 3);\nconst high = rows.filter(r => r.rating >= 4);\n\nreturn [{\n  json: {\n    total: rows.length,\n    fee_matches: feeAll.length,\n    reviews_text: [...sample(low, LOW), ...sample(high, HIGH)].sort(byId).map(fmt).join('\\n'),\n    fee_reviews_text: sample(feeAll, FEE).sort(byId).map(fmt).join('\\n'),\n    all_reviews: rows.map(r => ({ id: r.id, full: r.full }))\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "0f1b1c2e-b335-49a9-948d-07667a2d6746",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a product analyst. Below are Google Play reviews of the Groww app\n(13 Sep to 5 Dec 2026), one per line as: id | rating | text.\n\n1. Group the reviews into at most 5 themes. For each: short name, one-line\n   description, and how many reviews in this input belong to it.\n2. Name the 3 themes with the most reviews (top_3_themes).\n3. Pick exactly 3 quotes, one per top theme. Copy each exactly as written\n   (same spelling and wording, under 40 words, a contiguous part of the\n   review is fine). Give the review id. For themes that describe problems, choose the quote from a review rated\n1 or 2.\n4. Identify ONE fee or charge users misunderstand. It must be a specific\n   named charge, not just \"charges\" or \"hidden charges\". \"Too expensive\" is\n   a price complaint, not confusion. Confusion means users say they don't\n   understand it, weren't shown it, or were surprised by it. Give 2-3\n   evidence quotes (exact) with review ids.\nUse only what is in the reviews. If no specific fee qualifies, set\nfee_name to null. Use REVIEWS for steps 1-3 and FEE_REVIEWS for step 4 only.\nName the charge using the users' own words. Do not map it to a specific\ntax or fee (such as GST or STT) unless a reviewer names it.\nReturn only JSON, with no extra text:\n{\"themes\":[{\"name\":\"\",\"description\":\"\",\"review_count\":0}],\n \"top_3_themes\":[\"\",\"\",\"\"],\n \"quotes\":[{\"id\":\"\",\"theme\":\"\",\"rating\":0,\"quote\":\"\"}],\n \"fee_issue\":{\"fee_name\":\"\",\"confusion_summary\":\"\",\n   \"evidence\":[{\"id\":\"\",\"quote\":\"\"}]}}\n\nREVIEWS:\n{{ $json.reviews_text }}\n\nFEE_REVIEWS:\n{{ $json.fee_reviews_text }}",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        896,
+        0
+      ],
+      "id": "1ca7e13b-0ef0-4d45-ac68-70484b606905",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-3.1-flash-lite",
+        "options": {
+          "maxTokens": 8000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        896,
+        192
+      ],
+      "id": "94777db2-f693-4ecf-9cc1-3278070f7c29",
+      "name": "OpenRouter Chat Model",
+      "credentials": {
+        "openRouterApi": {
+          "id": "30RbKQHsy1wk6yy7",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.text || $input.first().json.output || '';\nconst clean = String(raw).replace(/```json|```/g, '').trim();\nconst data = JSON.parse(clean.slice(clean.indexOf('{'), clean.lastIndexOf('}') + 1));\n\nconst all = $('Code in JavaScript').first().json.all_reviews;\nconst byId = Object.fromEntries(all.map(r => [String(r.id), r.full]));\nconst norm = s => String(s).toLowerCase().replace(/\\s+/g, ' ').trim();\nconst check = q => !!byId[String(q.id)] && norm(byId[String(q.id)]).includes(norm(q.quote));\n\nconst quotes = (data.quotes || []).map(q => ({ ...q, verified: check(q) }));\nconst fee = data.fee_issue || {};\nconst evidence = (fee.evidence || []).map(q => ({ ...q, verified: check(q) }));\n\nreturn [{ json: {\n  ...data, quotes,\n  fee_issue: { ...fee, evidence },\n  all_quotes_verified: quotes.every(q => q.verified) && evidence.every(e => e.verified),\n  fee_is_dp: /dp/i.test(fee.fee_name || '')\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        0
+      ],
+      "id": "46aba65e-75d1-4ba3-a668-67fdaffb7ce9",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a weekly product pulse for the Groww product team, maximum 250 words,\nbased only on the JSON below (Google Play reviews, 13 Sep to 5 Dec 2026).\nFormat:\nTop themes: 3 bullets (theme, one-line takeaway, approximate review count)\nWhat users say: the 3 theme quotes verbatim with star rating, introduced as\n  what users report. For any non-English quote, add a short English\n  translation in brackets, marked \"(translation)\".\nKey observation: 2-3 sentences on what is going wrong or trending. Include\n  that DP charges are not shown or explained clearly at the time of sale.\nActions: exactly 3, each starting with a verb and tied to a theme or to the\n  DP charges issue.\nUse only quotes whose verified value is true. Neutral tone: do not repeat\ninsulting or accusatory wording from reviews. Describe counts as\napproximate. Do not add numbers or claims that are not in the JSON.\nTitle line: \"Groww review pulse, 13 Sep to 5 Dec 2026\".\nDo not describe trends over time (no words like \"increasingly\" or \"rising\"):\nthe JSON has no time data. Write each translation as \"(translation: ...)\".\nShow ratings as \"1★\".\nDescribe DP charges as \"a recurring but small signal in the reviews\". Do not\nuse the words \"remain\", \"significant\" or \"surprise\".\n\nJSON:\n{{ JSON.stringify($json) }}",
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1472,
+        0
+      ],
+      "id": "4fdb9a1c-4631-47e1-91fc-4243056dfc49",
+      "name": "Basic LLM Chain1"
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-3.1-flash-lite",
+        "options": {
+          "maxTokens": 3000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        1408,
+        208
+      ],
+      "id": "324ca9c4-ec2d-497d-9132-4e9c0bb99578",
+      "name": "OpenRouter Chat Model1",
+      "credentials": {
+        "openRouterApi": {
+          "id": "30RbKQHsy1wk6yy7",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $input.first().json.text || $input.first().json.output || '';\nconst words = text.trim().split(/\\s+/).length;\nreturn [{ json: { pulse: text, word_count: words, within_limit: words <= 250 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1824,
+        0
+      ],
+      "id": "8f245677-09db-4045-a8e5-ce219813cc64",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "Write a customer-support explainer for the fee below. Use ONLY the FACTS.\nRules: at most 6 bullets, each starting with \"- \". Neutral and facts-only.\nNo judgement words (such as \"high\", \"unfair\"). No figures that are not in\nFACTS. After the bullets, put these two links on separate lines:\nhttps://groww.in/pricing/stocks\nhttps://groww.in/help/stocks/searchable/when-are-dp-charges-levied\n\nFEE: Groww DP charges (depository participant charges)\n\nFACTS (Groww pricing and help pages, checked 6 Dec 2026):\n- DP charges apply when shares are debited from a demat account, that is,\n  on delivery sells. They do not apply on buys.\n- Per sell transaction: depository (CDSL) charge Rs 3.50 (Rs 3.25 if the\n  first holder is female) plus Groww's charge Rs 16.50, plus 18% GST.\n- Groww waives its own Rs 16.50 when the sell value is under Rs 100.\n- Groww's pricing page lists DP charges as Rs 0 for intraday trades.\n- DP charges are separate from brokerage and from statutory charges\n  (STT, stamp duty, exchange and SEBI turnover charges).\n- Example (male first holder): Rs 20.00 + 18% GST = Rs 23.60.\nDo not state how partial fills or multiple sells of one stock in a day\nare charged. FACTS do not cover that.\nWhere a FACT says \"the pricing page lists\", keep that wording: write\n\"Groww's pricing page lists...\" and do not turn it into a general rule.",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        2048,
+        0
+      ],
+      "id": "b52876de-1ed5-42b1-bd1b-a2d32d0f06fa",
+      "name": "Basic LLM Chain2"
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-3.1-flash-lite",
+        "options": {
+          "maxTokens": 8000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        1984,
+        208
+      ],
+      "id": "4798d73a-315f-4c3c-9a43-4fa19e5164ac",
+      "name": "OpenRouter Chat Model2",
+      "credentials": {
+        "openRouterApi": {
+          "id": "30RbKQHsy1wk6yy7",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $input.first().json.text || $input.first().json.output || '';\nconst lines = text.split('\\n').map(l => l.trim()).filter(Boolean);\nconst bullets = lines.filter(l => /^[-*•]\\s/.test(l));\nconst links = lines.filter(l => /^https?:\\/\\//.test(l));\nconst today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });\nconst explainer = [...bullets, ...links].join('\\n') + '\\n\\nLast checked: ' + today;\nreturn [{ json: {\n  explainer,\n  bullet_count: bullets.length,\n  bullets_ok: bullets.length > 0 && bullets.length <= 6,\n  links_ok: links.length === 2\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ],
+      "id": "d32fb118-1591-4b27-9ef3-410ce985f698",
+      "name": "Code in JavaScript3"
+    },
+    {
+      "parameters": {
+        "jsCode": "const clean = s => String(s)\n  .replace(/\\*\\*/g, '')\n  .replace(/^\\s*\\*\\s+/gm, '- ');\n\nconst pulse = clean($('Code in JavaScript2').first().json.pulse);\nconst explainer = $input.first().json.explainer;\nconst doc = `GROWW REVIEW PULSE\\n\\n${pulse}\\n\\n----------\\n\\nFEE EXPLAINER: DP CHARGES\\n\\n${explainer}`;\nreturn [{ json: { doc, pulse, explainer } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2624,
+        0
+      ],
+      "id": "d9170203-d55d-4b19-a774-d04997ff2c16",
+      "name": "Code in JavaScript4"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "sendTo": "learnerthaha@gmail.com",
+        "subject": "Approve Groww Pulse",
+        "message": "={{ $json.doc }}",
+        "approvalOptions": {
+          "values": {}
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2848,
+        0
+      ],
+      "id": "93c88c7a-5e60-4758-a118-8aac04a117d0",
+      "name": "Send message and wait for response",
+      "webhookId": "0fba5dab-ab82-42d4-9fe9-18865880f3d7",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "T4vGcufAFCPgrOCY",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "driveId": "=myDrive",
+        "folderId": "=1A5K_OjuDZKiQkgcszTMSLMm6ey5uOOnT",
+        "title": "Groww Review Pulse, 6 Dec 2026"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        3072,
+        0
+      ],
+      "id": "fd6044fb-5c89-4c0a-8444-ebcedd17fa4d",
+      "name": "Create a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "zm21JpzXtrNWC3r9",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $('Code in JavaScript4').first().json.doc }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        3296,
+        0
+      ],
+      "id": "ebdbd360-ad5b-43fc-aed9-e68e9102a5c6",
+      "name": "Update a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "zm21JpzXtrNWC3r9",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "learnerthaha@gmail.com",
+        "subject": "Groww pulse approved and saved",
+        "message": "=Your pulse is saved: https://docs.google.com/document/d/{{ $('Create a document').first().json.id }}/edit",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        3520,
+        0
+      ],
+      "id": "8b33261e-e700-4dd5-92e6-23dbd1029fac",
+      "name": "Send a message",
+      "webhookId": "03029809-3237-42a1-b636-e969a59691aa",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "T4vGcufAFCPgrOCY",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain2",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript3": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript4": {
+      "main": [
+        [
+          {
+            "node": "Send message and wait for response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message and wait for response": {
+      "main": [
+        [
+          {
+            "node": "Create a document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a document": {
+      "main": [
+        [
+          {
+            "node": "Update a document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update a document": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "1de5bb41-1ffe-4892-873e-a2af4e28f5e9",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "ad98828a140cf652daa7a65c7fd03e931b522037cd6917cd92a2fa9c68ca0a97"
+  },
+  "nodeGroups": [],
+  "id": "WzlFBjDT0SESHwCv",
+  "tags": []
+}
