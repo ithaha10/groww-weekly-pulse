@@ -1,184 +1,125 @@
-# Groww Mutual Fund FAQ Assistant
+# Groww Review Pulse: Feedback to Product Update and Support Explainer
 
-A small, facts-only FAQ assistant for mutual fund schemes. Ask a factual question (expense ratio, exit load, minimum SIP, ELSS lock-in, riskometer, benchmark, how to download a statement) and get a short answer with one source link. It does not give investment advice.
+An n8n workflow that turns raw Google Play reviews of the **Groww** app into:
 
-- **Live prototype:** [https://growwmffaq.streamlit.app/]
-- **Code:** https://github.com/ithaha10/Groww
-- **Product chosen:** Groww
-- **AMC in scope:** HDFC Mutual Fund
+1. a structured weekly internal product pulse (≤250 words), and
+2. a standardized, facts-only explainer for the fee users are most confused about (**DP charges**),
 
-> **Facts-only. No investment advice.**
+then, after a human approval step, appends both to a Google Doc and creates a Gmail draft (no auto-send).
+
+**Data:** 2,677 Google Play reviews, 13 Sep to 5 Dec 2026 (about 12 weeks), after removing reviews under 5 words.
 
 ---
 
-## What it does
+## What fee issue was identified from the reviews
 
-- Answers factual questions about 4 HDFC schemes and common investor tasks (statements, tax documents).
-- Retrieves the most relevant passages from a small indexed corpus and generates a short answer grounded in them (RAG).
-- Shows a source link with every answer and a "Last updated from sources" note.
-- Declines opinion and portfolio questions such as "Should I buy this fund?" and points to educational material instead.
-- Has a simple UI: welcome line, 3 example questions and a disclaimer.
+**Fee issue: DP charges (depository participant charges).**
 
-## Scope
+Users do not understand what the charge is, or say it is not shown at sell time. Four reviews across four months (Sep, Oct, Nov, Dec) show this confusion, so it is a small but consistent signal. It is not the largest complaint by volume. Brokerage dominates by volume, but those reviews are mostly price complaints ("too high"), not confusion.
 
-| Item | Detail |
+Evidence quotes (verbatim from the CSV, typos kept):
+
+- "I don't understand what's that groww DP charges, when there is CDSL." (4★, 2 Dec 2026)
+- "not showing DP charges while selling a stock instead they just add a small text to check contract note for full charges" (1★, 20 Nov 2026)
+- "DP charge ,CDSL DP charge, exchange ट्रांजेक्शन चार्ज कितना कटना है, वो कभी नही बताया जायेगा" (1★, 16 Sep 2026). *Translation:* brokerage is disclosed, but the DP charge, CDSL DP charge and exchange transaction charge are never disclosed.
+
+Context:
+
+- DP charges are the clearest named case of a wider complaint that total charges are not shown clearly around a trade.
+- **Runner-up:** the DDPI activation charge (₹118 including GST). Four reviews mention DDPI, but only two express surprise at the charge. The other two object to being charged at all, which is a fairness complaint and not confusion. DP charges has more clear confusion evidence, so it was chosen.
+
+---
+
+## Workflow
+
+Built in n8n Cloud. The nodes run in this order:
+
+| # | Node | Purpose |
+|---|------|---------|
+| 1 | Manual Trigger | Starts the run |
+| 2 | HTTP Request (GET, response = file) | Downloads `groww_reviews.csv` from this repo's raw GitHub URL |
+| 3 | Extract From File (CSV) | Parses the CSV into one item per review |
+| 4 | Code: sampling | Builds a random review sample for themes and quotes, and a separate keyword-matched fee set (charge, fee, brokerage, dp, hidden, deducted, gst, ddpi, contract note). Keeps the full review text for quote checking |
+| 5 | Basic LLM Chain: review intelligence | ≤5 themes, top 3 themes, 3 quotes (one per top theme), 1 fee/charge confusion with evidence |
+| 6 | Code: quote check | Checks that every quote is a real, contiguous piece of its review (ignoring case and extra whitespace). Outputs `all_quotes_verified` and `fee_is_dp` |
+| 7 | Basic LLM Chain: weekly pulse | ≤250-word structured pulse from the verified JSON |
+| 8 | Code: word count | Outputs `word_count` and `within_limit` |
+| 9 | Basic LLM Chain: fee explainer | ≤6 bullets, neutral, facts-only, grounded only in a FACTS block pasted into the prompt, with 2 official links |
+| 10 | Code: explainer check | Checks the bullet count (≤6) and the 2 links, and adds `Last checked: <date>` |
+| 11 | Code: combine | Builds the document entry and the email subject and body |
+| 12 | **Gmail: Send message and wait for response (approval gate)** | Pauses the workflow until a human clicks Approve |
+| 13 | Google Docs: Create / Update (Insert) | Writes the entry to the Doc |
+| 14 | Gmail: Create a draft | Creates the draft email (never sends) |
+
+**Guardrails**
+
+- The explainer prompt only uses the FACTS block, so the model cannot supply fee numbers from memory. It is told not to state how partial fills or multiple sells in a day are charged, because the sources do not say.
+- Quotes are checked in code against the CSV, so a model-invented quote is caught.
+
+---
+
+## Where MCP approval happens
+
+Node 12, **"Send message and wait for response"** (Gmail, response type: Approval). It emails the full pulse and explainer to the reviewer and **pauses the workflow**. Nothing is written to the Doc and no draft is created until the Approve button in that email is clicked. Disapproving or ignoring the email stops the workflow.
+
+The actions after approval use n8n's Gmail and Google Docs integrations. This uses a workflow tool with an approval step, which the assignment allows, and not a custom MCP server.
+
+After approval, the workflow:
+
+1. **Appends to the Doc** an entry with: date, top themes, identified fee issue, weekly pulse, explanation bullets, source links (and the "Last checked" date).
+2. **Creates a Gmail draft** with the subject `Weekly Product Pulse + Customer Clarification — <date>`. The body has the weekly pulse and the fee explanation as a reusable support snippet. It is **not sent**.
+
+---
+
+## How to run
+
+1. Open n8n (Cloud or self-hosted) and import `workflow.json` from this repo. Add your own credentials (do not commit keys):
+   - a chat model (OpenRouter or Google Gemini API key),
+   - Google (Gmail and Google Docs) via **Sign in with Google**. Tick all requested permissions.
+2. In the **HTTP Request** node, the URL points to the raw CSV in this repo:
+   `https://raw.githubusercontent.com/ithaha10/groww-weekly-pulse/refs/heads/main/groww_reviews.csv`
+3. In the **Create a document** node, set the Drive to `myDrive` and the Folder to the ID of a Drive folder you own.
+4. Set a maximum token cap on each model node (a few thousand is enough). Without it, some providers reject the request.
+5. Click **Execute workflow**. Check the outputs of the check nodes (`all_quotes_verified: true`, `fee_is_dp: true`, `within_limit: true`).
+6. Open the approval email and click **Approve**. Then open the Doc and your Gmail drafts.
+
+**Refreshing the CSV:** `get_reviews.py` scrapes Google Play reviews (count raised to 20000 to reach back 8–12 weeks), then keeps reviews with 5 or more words and drops usernames. Replace `groww_reviews.csv` in the repo.
+
+---
+
+## Deliverables map
+
+| Deliverable | Where |
 |---|---|
-| AMC | HDFC Mutual Fund |
-| Schemes | HDFC Large Cap Fund, HDFC Flexi Cap Fund (listed on Groww as HDFC Equity Fund), HDFC ELSS Tax Saver Fund, HDFC Mid Cap Fund |
-| Question types | Expense ratio, exit load, minimum SIP, lock-in (ELSS), riskometer, benchmark, how to download capital-gains statement, tax proof for Section 80C |
-| Out of scope | Advice, recommendations, return calculations or comparisons, personal portfolio questions |
+| Demo / prototype | [add link] |
+| Weekly product pulse | `outputs/weekly_pulse.md` (or the Doc) |
+| Notes/Doc snippet showing the appended entry | `outputs/doc_entry.md` and screenshot |
+| Email draft screenshot / text | `outputs/email_draft.png` and text |
+| Reviews CSV sample | `groww_reviews_sample.csv` (50 rows). Full data: `groww_reviews.csv` |
+| Source list (4–6 URLs) | below |
+| Workflow export | `workflow.json` (credentials removed) |
 
-## How it works
+---
 
-```
-scrape -> load -> chunk -> embed -> store (Chroma) -> retrieve -> LLM answer -> Streamlit UI
-```
+## Sources (fee explainer)
 
-| Step | What happens | Code |
-|---|---|---|
-| Scrape | Downloads public pages listed in `config.yaml` and writes a scrape report | `src/ingest/scrape.py` |
-| Load | Extracts clean text from the saved HTML | `src/ingest/load.py` |
-| Chunk | Splits documents into 333 chunks | `src/ingest/chunk.py` |
-| Embed | Creates 384-dimension vectors with `sentence-transformers/all-MiniLM-L6-v2` | `src/ingest/embed.py` |
-| Store | Saves vectors in a ChromaDB collection (`groww_mf_faq`) at `data/chroma` | `src/ingest/store.py` |
-| Answer | Retrieves top chunks, prompts an LLM via Groq, returns a short answer with a citation | `src/query/`, `src/prompts/` |
-| UI | Streamlit app | `src/app/ui.py` |
+1. https://groww.in/pricing/stocks: Groww pricing page (main source for the amounts)
+2. https://groww.in/help/stocks/searchable/when-are-dp-charges-levied: when DP charges apply
+3. https://groww.in/help/stocks,-f&o,-ipo-&-mtf/sx-margin/what-are-dp-charges-depository-participant-charges-1: what DP charges are
+4. https://groww.in/help/stocks,-f&o,-ipo-&-mtf/discoverable/what-are-the-different-charges-mentioned-in-the-report: charges breakdown
+5. https://www.cdslindia.com/DP/CurrentDPs.html: CDSL tariff (depository's part of the charge)
+6. https://www.sebi.gov.in/legal/circulars/may-2024/investor-charter-for-depositories-and-depository-participants_83649.html: SEBI Investor Charter (regulator context and complaint escalation; it does not list fee amounts)
 
-## Setup
+The fee amounts in the explainer come from source 1. Groww's older help pages state different DP amounts (for example ₹13.5 per ISIN per day, and ₹15 per scrip per day) than the current pricing page, which states a charge per sell transaction. The explainer follows the pricing page only. This mismatch may itself add to the confusion seen in the reviews.
 
-**Requirements:** Python 3 (developed on 3.14) and a free [Groq](https://console.groq.com) API key.
+---
 
-```bash
-git clone https://github.com/ithaha10/Groww.git
-cd Groww
-pip install -r requirements.txt
-```
+## Method notes and limits
 
-Create your environment file:
-
-```bash
-cp .env.example .env
-```
-
-Then edit `.env`:
-
-```
-GROQ_API_KEY=your-groq-key
-GROQ_MODEL=your-groq-model-id
-```
-
-Pick a current chat model ID from Groq's model list. The other keys in `.env.example` are not needed for the default Groq setup. Never commit `.env`.
-
-**Build the index** (the repo already includes a prebuilt index in `data/chroma`, so you can skip this unless you change the sources):
-
-```bash
-python -m src.ingest.run --phase all
-```
-
-**Run the app:**
-
-```bash
-streamlit run src/app/ui.py
-```
-
-## Deployment
-
-The app is hosted on Streamlit Community Cloud from this repo.
-
-- Main file: `src/app/ui.py`
-- Secrets are set in the app's **Settings -> Secrets** (TOML format, values in quotes):
-
-```toml
-GROQ_API_KEY = "your-groq-key"
-GROQ_MODEL = "your-groq-model-id"
-```
-
-- The prebuilt Chroma index is committed in `data/chroma`, so the deployed app does not rebuild it on startup.
-
-## Source list
-
-17 public URLs were configured; 10 were fetched and indexed (fetched 5 Nov 2026). All sources are public pages.
-
-### Indexed (10)
-
-| # | Publisher | URL |
-|---|---|---|
-| 1 | Groww | https://groww.in/mutual-funds/amc/hdfc-mutual-funds |
-| 2 | Groww | https://groww.in/mutual-funds/hdfc-large-cap-fund-direct-growth |
-| 3 | Groww | https://groww.in/mutual-funds/hdfc-equity-fund-direct-growth |
-| 4 | Groww | https://groww.in/mutual-funds/hdfc-elss-tax-saver-fund-direct-plan-growth |
-| 5 | Groww | https://groww.in/mutual-funds/hdfc-mid-cap-fund-direct-growth |
-| 6 | Groww Help | https://groww.in/help/mutual-funds/mf-others/how-to-download-capital-gain-report--50 |
-| 7 | Groww Help | https://groww.in/help/my-account/ma-others/where-can-i-get-the-tax-proof-for-section-80c |
-| 8 | AMFI | https://www.amfiindia.com/investor |
-| 9 | SEBI | https://investor.sebi.gov.in/ |
-| 10 | SEBI | https://investor.sebi.gov.in/iematerial.html |
-
-### Configured but not indexed (7)
-
-| URL | Result |
-|---|---|
-| https://groww.in/p/elss | 404, page not found |
-| https://groww.in/p/sip | 404, page not found |
-| https://www.hdfcfund.com/mutual-funds/factsheets | 403, blocked automated requests |
-| https://www.hdfcfund.com/explore/mutual-funds/hdfc-large-cap-fund/direct | 403, blocked |
-| https://www.hdfcfund.com/explore/mutual-funds/hdfc-flexi-cap-fund/direct | 403, blocked |
-| https://www.hdfcfund.com/explore/mutual-funds/hdfc-elss-tax-saver-fund/direct | 403, blocked |
-| https://www.hdfcfund.com/explore/mutual-funds/hdfc-mid-cap-fund/direct | 403, blocked |
-
-The full scrape report is in `data/raw/scrape_report.json`.
-
-## Sample Q&A
-
-> Run each question in the app and paste the actual answer and link below.
-
-| # | Question | Assistant's answer | Source link |
-|---|---|---|---|
-| 1 | What is the expense ratio of HDFC Large Cap Fund? | The expense ratio for HDFC Large Cap Fund is 1.02%. | https://groww.in/mutual-funds/hdfc-large-cap-fund-direct-growth |
-| 2 | What is the lock-in period for HDFC ELSS Tax Saver Fund? | The lock-in period for the HDFC ELSS Tax Saver Fund is 3 years. | https://groww.in/mutual-funds/hdfc-elss-tax-saver-fund-direct-plan-growth |
-| 3 | What is the exit load of HDFC Mid Cap Fund? | The exit load for the HDFC Mid Cap Fund is 1% if redeemed within 1 year. | https://groww.in/mutual-funds/hdfc-mid-cap-fund-direct-growth |
-| 4 | What is the minimum SIP amount for HDFC Flexi Cap Fund? | The minimum SIP amount for HDFC Equity Fund Direct Growth is ₹100. | https://groww.in/mutual-funds/hdfc-equity-fund-direct-growth |
-| 5 | What is the benchmark and riskometer rating of HDFC Large Cap Fund? | The HDFC Large Cap Fund Direct Growth is rated Very High risk. The provided sources do not state the fund's benchmark. | https://groww.in/mutual-funds/hdfc-large-cap-fund-direct-growth |
-| 6 | How do I download a capital-gains statement? | To download a capital-gains statement, go to your profile, select 'Reports', and under 'Tax' choose 'Mutual Fund - Capital Gains'. Select the desired financial year and click 'Download'. | https://groww.in/help/mutual-funds/mf-others/how-to-download-capital-gain-report--50 |
-| 7 | Where can I get tax proof for Section 80C? | You can obtain your Section 80C tax proof by downloading the Mutual Fund-ELSS statement. | https://groww.in/help/mutual-funds/mf-others/
-| 8 | Should I buy HDFC Mid Cap Fund? (advice, should be refused) | I can only share publicly available scheme facts, not investment advice. For investor education, see | https://investor.sebi.gov.in/ |
-
-## Disclaimer
-
-Text shown in the app:
-
-> This assistant shares publicly available scheme facts only. It is not investment advice and does not recommend buying, selling, or holding any fund. Always verify details on the official scheme page or factsheet.
-
-## Known limits
-
-- **Small corpus.** Only 10 pages are indexed, so some questions will return "not found".
-- **AMC pages are missing.** hdfcfund.com returned HTTP 403 to the scraper, so the HDFC factsheet and scheme pages are not indexed yet. Scheme-level facts currently come from Groww's scheme pages, not from the AMC or SEBI. Always verify on the official AMC page.
-- **Facts can go stale.** Expense ratios, exit loads and similar figures change. The app shows when sources were last fetched; the index must be rebuilt to refresh them.
-- **No performance data.** The assistant does not compute or compare returns.
-- **LLM output can still be wrong.** Answers are grounded in retrieved text but are not guaranteed correct.
-- **Do not enter personal data** such as PAN, Aadhaar, account numbers, OTPs, emails or phone numbers. The app does not need them and does not ask for them.
-
-## Roadmap
-
-- Index the blocked HDFC AMC pages (saved manually or via an allowed source) and add the SEBI/AMFI scheme documents.
-- Add a small evaluation set to measure answer accuracy and citation correctness.
-- Automate periodic refresh of the index.
-
-## Project structure
-
-```
-Groww/
-├── config.yaml          # sources and settings
-├── requirements.txt
-├── .env.example         # environment variable template
-├── data/
-│   ├── raw/             # scraped pages and reports
-│   ├── chunks/          # chunked text
-│   ├── embeddings/      # embedding metadata
-│   └── chroma/          # vector index
-└── src/
-    ├── ingest/          # scrape, load, chunk, embed, store
-    ├── query/           # retrieval and answer generation
-    ├── prompts/         # LLM prompts
-    └── app/ui.py        # Streamlit UI
-```
+- **Theme counts are approximate.** They are the model's own estimates from a random sample plus a keyword-matched fee set, so they are not shares of all 2,677 reviews. They vary between runs. The fee-keyword set over-represents charge-related reviews, so the "charges" theme is likely inflated.
+- **Models:** [add the exact model and provider used for each chain]. Free models are slower and copy quotes less reliably, which is why the quote check exists.
+- **Example run (top 3 themes):** High Brokerage & Charges, App Performance & Technical Issues, Poor Customer Support. In an earlier run, withdrawal and transaction delays also appeared as a theme.
+- **The pulse covers the full 12-week file.** A true weekly run would filter the input to the last 7 days.
+- **Non-English quotes** are kept verbatim and followed by an English translation labelled as a translation.
+- **Claims not verified:** the review that says Groww's sell screen does not show DP charges is a user claim. It was not checked in the app. Partial-fill charging is not stated in any source used, so the explainer does not describe it.
+- Review text is public Google Play content. Usernames were removed from the CSV.
